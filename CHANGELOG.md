@@ -47,6 +47,14 @@ strive to document breaking API changes in the release notes below.
   intersection. Can improve performance by up to 10% for atmospheric scenes with
   little geometry in scalar mode. Does not work in cuda
   (PR [60](https://github.com/eradiate/mitsuba3/pull/60)).
+- **`mapcoordsvolume`**: a new plugin mapping world coordinates onto an
+  irregularly-spaced grid. It defines 2 default transformations, one
+  in spherical coordinates with an irregular radial axis, and the other
+  in cartesian with an irregular Z axis. Plain data arrays and regular 
+  volumes are supported as storage backends. The system is extensible 
+  through Mitsuba's `expand()` mechanism and a template class for 
+  combining several mapping methods
+  (PR [61](https://github.com/eradiate/mitsuba3/pull/61)).
 
 ### Bug fixes
 
@@ -76,6 +84,8 @@ strive to document breaking API changes in the release notes below.
   `transmittance_eval_analytical`. `piecewise_volpath` was entirely removed and
   superseded by `eovolpath`
   (PR [58](https://github.com/eradiate/mitsuba3/pull/58)).
+
+---
 
 ## v0.6.1 (25th November 2026)
 
