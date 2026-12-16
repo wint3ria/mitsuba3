@@ -22,25 +22,25 @@ Particle phase function (:monosp:`particlephase`)
 
 .. pluginparameters::
 
- * - r_eff_volume, v_eff_volume
+ * - var1_vol, var2_vol
    - |volume|
-   - Effective radius and effective variance of the particulate medium in the
-     scene space.
+   - Volumes of particle physical properties against which the phase function
+     table is blended, expressed in the scene space.
    - |exposed|, |differentiable|
 
- * - r_eff_grid, v_eff_grid
+ * - var1_grid, var2_grid
    - |tensor|
-   - Effective radius and effective variance increasing irregular grids. Shape
-     :math:`(n_r, 1)`, :math:`(n_v, 1)`, respectively.
+   - Strictly increasing, irregular grid coordinates on which the phase
+     function table is expressed. Shape :math:`(n_v1, 1)`, :math:`(n_v2, 1)`, respectively.
    - |exposed|
 
  * - grid_start
    - |tensor| (unsigned integer)
    - Sparse index segmenting ``nodes`` and ``phase_mueller`` into one sub-range
-     per ``(r_eff_grid, v_eff_grid)`` entry. Element ``e`` is the start of
+     per ``(var1_grid, var2_grid)`` entry. Element ``e`` is the start of
      entry ``e``'s sub-range; the last element is the number of
      ``nodes``/``phase_mueller`` elements in use. Shape
-     :math:`(n_r \times n_v + 1, 1)`.
+     :math:`(n_v1 \times n_v2 + 1, 1)`.
    - |exposed|
 
  * - nodes
@@ -58,28 +58,38 @@ Particle phase function (:monosp:`particlephase`)
 
  * - sigma_s_weight
    - |tensor|
-   - Scattering probability weight, one value per ``(r_eff_grid, v_eff_grid)``
+   - Scattering probability weight, one value per ``(var1_grid, var2_grid)``
      entry, used to rescale the weight of blended phase functions. Shape
-     :math:`(n_r, n_v)`.
+     :math:`(n_v1 \times n_v2, 1)`.
    - |exposed|, |differentiable|
 
-This plugin implements a phase function tabulated on a 2D grid of effective
-radius (``r_eff_grid``) and effective variance (``v_eff_grid``), each grid entry
-carrying its own tabulated, polarized phase matrix over an independent irregular
-scattering :math:`\cos\theta` discretization (``nodes``).
+This plugin implements a phase function tabulated on grids of particle
+physical properties, ``var1`` and ``var2``.
+The plugin is in charge of blending the local phase function using the
+property volumes against the grids. The plugin supports 1 or 2 blending
+dimensions.
 
-At a given interaction point, ``r_eff_volume``/``v_eff_volume`` are evaluated
-to find the corresponding ``(r_eff, v_eff)`` couple. The 4 grid entries
-bracketing that value are located in ``r_eff_grid``/``v_eff_grid``. A bilinear
+For instance, the physical properties can be the effective radius and effective
+variance of the particles at a point in the scene, loaded in the ``var1_vol``
+and ``var2_vol`` volumes respectively. ``var1_grid`` and ``var2_grid`` then
+hold the coordinates of the phase function table expressed in terms of
+effective radius and variance.
+
+Each grid entry carries its own tabulated, polarized phase matrix over an
+independent irregular scattering :math:`\cos\theta` discretization (``nodes``).
+
+At a given interaction point, ``var1_vol``/``var2_vol`` are evaluated
+to find the corresponding ``(var1, var2)`` couple. The 4 grid entries
+bracketing that value are located in ``var1_grid``/``var2_grid``. A bilinear
 blend weight is calculated for each corner, and further rescaled by the
 corresponding scattering probability in ``sigma_s_weight``.
 
 The irregular grids of :math:`\cos\theta` are all different in length and
 values. This plugin uses an index defined by ``grid_start`` with one position
-``e`` for each couple in ``(r_eff_grid, v_eff_grid)``. The contiguous portion of
+``e`` for each couple in ``(var1_grid, var2_grid)``. The contiguous portion of
 ``nodes`` and ``phase_mueller`` located in ``[grid_start[e]; grid_start[e+1][``
 defines a separate phase function corresponding to that couple in
-``(r_eff_grid, v_eff_grid)``. This configuration allows an efficient memory
+``(var1_grid, var2_grid)``. This configuration allows a memory efficient
 representation of the ragged structure of angles typical of Mie phase
 function lookup tables.
 
@@ -87,13 +97,13 @@ All phase discretizations encoded in ``nodes`` and indexed via ``grid_start``
 must cover the full range :math:`[-1; 1]` of :math:`\cos\theta`.
 
 .. note::
-   ``r_eff_grid``, ``v_eff_grid``, ``nodes``, ``phase_mueller``,
+   ``var1_grid``, ``var2_grid``, ``nodes``, ``phase_mueller``,
    ``grid_start`` and ``sigma_s_weight`` can only be specified when building
    this plugin at runtime from Python or C++ and cannot be specified in the
    XML scene description.
 
 .. note::
-   Updating any of ``r_eff_grid``, ``v_eff_grid``, ``nodes``,
+   Updating any of ``var1_grid``, ``var2_grid``, ``nodes``,
    ``phase_mueller``, ``grid_start`` or ``sigma_s_weight`` through the
    differentiable parameter map and calling ``params.update()`` rebuilds
    the internal state that depends on it, including CDF recalculation.
@@ -126,10 +136,10 @@ public:
     }
 
     explicit ParticlePhaseFunction(const Properties &props) : Base(props) {
-        m_r_eff_volume   = props.get_volume<Volume>("r_eff_volume");
-        m_v_eff_volume   = props.get_volume<Volume>("v_eff_volume");
-        m_r_eff_grid     = load_grid<FloatStorage>(props, "r_eff_grid");
-        m_v_eff_grid     = load_grid<FloatStorage>(props, "v_eff_grid");
+        m_var1_vol       = props.get_volume<Volume>("var1_vol");
+        m_var2_vol       = props.get_volume<Volume>("var2_vol");
+        m_var1_grid      = load_grid<FloatStorage>(props, "var1_grid");
+        m_var2_grid      = load_grid<FloatStorage>(props, "var2_grid");
         m_nodes          = load_grid<FloatStorage>(props, "nodes");
         m_mueller        = load_grid<FloatStorage>(props, "phase_mueller");
         m_sigma_s_weight = load_grid<FloatStorage>(props, "sigma_s_weight");
@@ -150,9 +160,8 @@ private:
     //  CDF Calculation
     // =========================================================================
 
-    /// Validate that a r_eff/v_eff grid axis is strictly increasing, so
+    /// Validate that a var1/var2 grid axis is strictly increasing, so
     /// that it can be located with a binary search (\ref searchsorted).
-    /// Validate the [-1.f, 1.f] range
     void validate_grid_axis(const FloatStorage &grid, size_t n, const char *name) {
         for (size_t i = 1; i < n; ++i) {
             ScalarFloat prev = dr::slice(grid, i - 1);
@@ -164,25 +173,25 @@ private:
         }
     }
 
-    /// Refresh m_n_r/m_n_v and validate every array size invariant.
+    /// Refresh m_nv1/m_nv2 and validate every array size invariant.
     void check_sizes() {
-        const FloatStorage  &r_eff_grid = m_r_eff_grid.array();
-        const FloatStorage  &v_eff_grid = m_v_eff_grid.array();
+        const FloatStorage  &var1_grid = m_var1_grid.array();
+        const FloatStorage  &var2_grid = m_var2_grid.array();
         const UInt32Storage &grid_start = m_grid_start.array();
 
-        m_n_r = dr::width(m_r_eff_grid);
-        m_n_v = dr::width(m_v_eff_grid);
-        validate_grid_axis(r_eff_grid, m_n_r, "r_eff_grid");
-        validate_grid_axis(v_eff_grid, m_n_v, "v_eff_grid");
+        m_nv1 = dr::width(m_var1_grid);
+        m_nv2 = dr::width(m_var2_grid);
+        validate_grid_axis(var1_grid, m_nv1, "var1_grid");
+        validate_grid_axis(var2_grid, m_nv2, "var2_grid");
 
-        size_t n = m_n_r * m_n_v;
+        size_t n = m_nv1 * m_nv2;
         if (dr::width(m_mueller) != dr::width(m_nodes) * 6u)
             Throw("ParticlePhaseFunction: phase_mueller must have 6 * len(nodes) elements");
         if (dr::width(m_sigma_s_weight) != n)
-            Throw("ParticlePhaseFunction: sigma_s_weight must have n_r * n_v = %zu "
+            Throw("ParticlePhaseFunction: sigma_s_weight must have n_v1 * n_v2 = %zu "
                   "elements, got %zu.", n, dr::width(m_sigma_s_weight));
         if (dr::width(m_grid_start) != n + 1)
-            Throw("ParticlePhaseFunction: grid_start must have n_r * n_v + 1 = %zu "
+            Throw("ParticlePhaseFunction: grid_start must have n_v1 * n_v2 + 1 = %zu "
                   "elements (last one is the sentinel len(nodes)), got %zu.",
                   n + 1, dr::width(m_grid_start));
         if (dr::slice(grid_start, n) > dr::width(m_nodes))
@@ -191,43 +200,43 @@ private:
                   dr::width(m_nodes), (size_t) dr::slice(grid_start, n));
     }
 
-    /// Check r_eff_volume/v_eff_volume's value range against r_eff_grid/v_eff_grid's coverage.
+    /// Check var1_vol/var2_vol's value range against var1_grid/var2_grid's coverage.
     void check_volume_range() const {
-        if (m_n_r > 1) {
-            const FloatStorage &r_eff_grid = m_r_eff_grid.array();
-            ScalarFloat r_min = dr::slice(r_eff_grid, 0);
-            ScalarFloat r_max = dr::slice(r_eff_grid, m_n_r - 1);
-            ScalarFloat vol_min = m_r_eff_volume->min();
-            ScalarFloat vol_max = m_r_eff_volume->max();
+        if (m_nv1 > 1) {
+            const FloatStorage &var1_grid = m_var1_grid.array();
+            ScalarFloat v1_min = dr::slice(var1_grid, 0);
+            ScalarFloat v1_max = dr::slice(var1_grid, m_nv1 - 1);
+            ScalarFloat vol_min = m_var1_vol->min();
+            ScalarFloat vol_max = m_var1_vol->max();
             if (dr::isnan(vol_min) || dr::isnan(vol_max) ||
-                vol_min < r_min || vol_max > r_max)
-                Throw("ParticlePhaseFunction: r_eff_volume's value range "
-                      "[%s, %s] is invalid or exceeds r_eff_grid's [%s, %s].",
-                      vol_min, vol_max, r_min, r_max);
+                vol_min < v1_min || vol_max > v1_max)
+                Throw("ParticlePhaseFunction: var1_vol's value range "
+                      "[%s, %s] is invalid or exceeds var1_grid's [%s, %s].",
+                      vol_min, vol_max, v1_min, v1_max);
         }
-        if (m_n_v > 1) {
-            const FloatStorage &v_eff_grid = m_v_eff_grid.array();
-            ScalarFloat v_min = dr::slice(v_eff_grid, 0);
-            ScalarFloat v_max = dr::slice(v_eff_grid, m_n_v - 1);
-            ScalarFloat vol_min = m_v_eff_volume->min();
-            ScalarFloat vol_max = m_v_eff_volume->max();
+        if (m_nv2 > 1) {
+            const FloatStorage &var2_grid = m_var2_grid.array();
+            ScalarFloat v2_min = dr::slice(var2_grid, 0);
+            ScalarFloat v2_max = dr::slice(var2_grid, m_nv2 - 1);
+            ScalarFloat vol_min = m_var2_vol->min();
+            ScalarFloat vol_max = m_var2_vol->max();
             if (dr::isnan(vol_min) || dr::isnan(vol_max) ||
-                vol_min < v_min || vol_max > v_max)
-                Throw("ParticlePhaseFunction: v_eff_volume's value range "
-                      "[%s, %s] is invalid or exceeds v_eff_grid's [%s, %s].",
-                      vol_min, vol_max, v_min, v_max);
+                vol_min < v2_min || vol_max > v2_max)
+                Throw("ParticlePhaseFunction: var2_vol's value range "
+                      "[%s, %s] is invalid or exceeds var2_grid's [%s, %s].",
+                      vol_min, vol_max, v2_min, v2_max);
         }
     }
 
     /// Validate the node layout, then build the per-entry CDFs and their
     /// normalization factors (\ref m_cdf, \ref m_norm), vectorized over one
-    /// lane per (r_eff, v_eff) entry.
+    /// lane per (var1, var2) entry.
     void precompute_cdf() {
         const FloatStorage  &nodes      = m_nodes.array();
         const UInt32Storage &grid_start = m_grid_start.array();
 
         size_t total_pts = dr::width(m_nodes);
-        size_t n = m_n_r * m_n_v;
+        size_t n = m_nv1 * m_nv2;
 
         size_t expected_start = 0;
 
@@ -250,8 +259,10 @@ private:
             bool invalid_e = dr::slice(nodes, start + len - 1) != 1.f;
             if (invalid_s || invalid_e)
                 Throw(
-                    "ParticlePhaseFunction: invalid phase bound for entry %zu. Start is 1.0: %b, end is 1.0: %b",
-                    i, invalid_s, invalid_e
+                    "ParticlePhaseFunction: entry %zu nodes must span [-1, 1], "
+                    "got [%.17g, %.17g].",
+                    i, (ScalarFloat) dr::slice(nodes, start),
+                    (ScalarFloat) dr::slice(nodes, start + len - 1)
                 );
 
             for (size_t k = 1; k < len; ++k) {
@@ -319,7 +330,7 @@ private:
     //  Weights Calculation
     // =========================================================================
 
-    /// Locate `value` along a `(r_eff, v_eff)` grid axis
+    /// Locate `value` along a `(var1, var2)` grid axis
     std::pair<UInt32, Float> locate_axis(const FloatStorage &grid, uint32_t n,
                                          Float value, Float value_min,
                                          Float value_max, Mask active) const {
@@ -495,18 +506,18 @@ private:
         return { wo, weight, pdf };
     }
 
-    /// Locate the 4 entry indices in r_eff_grid and v_eff_grid bracketing the
-    /// (r_eff, v_eff) value at the interaction point, and compute the
-    /// associated 4 blend weights. The r_eff and v_eff grids need to be
+    /// Locate the 4 entry indices in var1_grid and var2_grid bracketing the
+    /// (var1, var2) value at the interaction point, and compute the
+    /// associated 4 blend weights. The var1 and var2 grids need to be
     /// strictly increasing.
     BlendWeight get_blend_weight(const MediumInteraction3f &mei, Mask active) const {
-        Float r_eff = m_r_eff_volume->eval_1(mei, active);
-        Float v_eff = m_v_eff_volume->eval_1(mei, active);
+        Float var1 = m_var1_vol->eval_1(mei, active);
+        Float var2 = m_var2_vol->eval_1(mei, active);
 
         // These sanity checks can only be done in scalar variants.
         if constexpr (!dr::is_jit_v<Float>) {
-            Mask nan_mask = dr::isnan(r_eff) || dr::isnan(v_eff);
-            // Here we assess if the sampled r_eff or v_eff is defined.
+            Mask nan_mask = dr::isnan(var1) || dr::isnan(var2);
+            // Here we assess if the sampled var1 or var2 is defined.
             // If it isn't, this typically means the volume which possess
             // this phase has a non null extinction where the phase is
             // not defined, or is incorrectly sampled there. This is the
@@ -514,53 +525,53 @@ private:
             // plugin's parameters.
             if (dr::any(active && nan_mask)) {
                 std::ostringstream oss;
-                oss << "ParticlePhaseFunction: NaN r_eff or v_eff at interaction point.\n";
+                oss << "ParticlePhaseFunction: NaN var1 or var2 at interaction point.\n";
                 oss << "  mei.p       = " << mei.p << "\n";
-                oss << "  r_eff value = " << r_eff << "\n";
-                oss << "  v_eff value = " << v_eff << "\n";
-                oss << "  r_eff is NaN: " << dr::isnan(r_eff) << "\n";
-                oss << "  v_eff is NaN: " << dr::isnan(v_eff) << "\n";
-                oss << "  r_eff_volume to_local:\n" << m_r_eff_volume->bbox() << "\n";
-                oss << "  v_eff_volume to_local:\n" << m_v_eff_volume->bbox() << "\n";
+                oss << "  var1 value = " << var1 << "\n";
+                oss << "  var2 value = " << var2 << "\n";
+                oss << "  var1 is NaN: " << dr::isnan(var1) << "\n";
+                oss << "  var2 is NaN: " << dr::isnan(var2) << "\n";
+                oss << "  var1_vol to_local:\n" << m_var1_vol->bbox() << "\n";
+                oss << "  var2_vol to_local:\n" << m_var2_vol->bbox() << "\n";
                 Throw("%s", oss.str());
             }
         }
 
-        const FloatStorage &r_eff_grid = m_r_eff_grid.array();
-        const FloatStorage &v_eff_grid = m_v_eff_grid.array();
+        const FloatStorage &var1_grid = m_var1_grid.array();
+        const FloatStorage &var2_grid = m_var2_grid.array();
 
-        Float r_min = 0.f, r_max = 0.f;
-        if (m_n_r > 1) {
-            Vector2f r_bounds = dr::gather<Vector2f>(
-                r_eff_grid, Vector2u(0u, (uint32_t) (m_n_r - 1)), active);
-            r_min = r_bounds.x();
-            r_max = r_bounds.y();
+        Float v1_min = 0.f, v1_max = 0.f;
+        if (m_nv1 > 1) {
+            Vector2f v1_bounds = dr::gather<Vector2f>(
+                var1_grid, Vector2u(0u, (uint32_t) (m_nv1 - 1)), active);
+            v1_min = v1_bounds.x();
+            v1_max = v1_bounds.y();
         }
 
-        Float v_min = 0.f, v_max = 0.f;
-        if (m_n_v > 1) {
-            Vector2f v_bounds = dr::gather<Vector2f>(
-                v_eff_grid, Vector2u(0u, (uint32_t) (m_n_v - 1)), active);
-            v_min = v_bounds.x();
-            v_max = v_bounds.y();
+        Float v2_min = 0.f, v2_max = 0.f;
+        if (m_nv2 > 1) {
+            Vector2f v2_bounds = dr::gather<Vector2f>(
+                var2_grid, Vector2u(0u, (uint32_t) (m_nv2 - 1)), active);
+            v2_min = v2_bounds.x();
+            v2_max = v2_bounds.y();
         }
 
-        auto [ir, tr] = locate_axis(r_eff_grid, (uint32_t) m_n_r, r_eff, r_min, r_max, active);
-        auto [iv, tv] = locate_axis(v_eff_grid, (uint32_t) m_n_v, v_eff, v_min, v_max, active);
+        auto [iv1, tv1] = locate_axis(var1_grid, (uint32_t) m_nv1, var1, v1_min, v1_max, active);
+        auto [iv2, tv2] = locate_axis(var2_grid, (uint32_t) m_nv2, var2, v2_min, v2_max, active);
 
-        UInt32 n_v   = (uint32_t) m_n_v;
-        UInt32 ir_hi = m_n_r > 1 ? ir + 1u : ir;
-        UInt32 iv_hi = m_n_v > 1 ? iv + 1u : iv;
+        UInt32 n_v2   = (uint32_t) m_nv2;
+        UInt32 iv1_hi = m_nv1 > 1 ? iv1 + 1u : iv1;
+        UInt32 iv2_hi = m_nv2 > 1 ? iv2 + 1u : iv2;
 
-        // The 4 bracketing corners, in (r_eff, v_eff) order: (lo,lo), (lo,hi), (hi,lo), (hi,hi)
-        Vector4u ir4(ir, ir, ir_hi, ir_hi);
-        Vector4u iv4(iv, iv_hi, iv, iv_hi);
-        Vector4f tr4(1.f - tr, 1.f - tr, tr, tr);
-        Vector4f tv4(1.f - tv, tv, 1.f - tv, tv);
+        // The 4 bracketing corners, in (var1, var2) order: (lo,lo), (lo,hi), (hi,lo), (hi,hi)
+        Vector4u iv1_4(iv1, iv1, iv1_hi, iv1_hi);
+        Vector4u iv2_4(iv2, iv2_hi, iv2, iv2_hi);
+        Vector4f tv1_4(1.f - tv1, 1.f - tv1, tv1, tv1);
+        Vector4f tv2_4(1.f - tv2, tv2, 1.f - tv2, tv2);
 
         BlendWeight bw;
-        bw.idx = ir4 * n_v + iv4;
-        bw.w   = tr4 * tv4;
+        bw.idx = iv1_4 * n_v2 + iv2_4;
+        bw.w   = tv1_4 * tv2_4;
 
         // Rescale each corner according to its scattering probability
         Vector4f sca  = dr::gather<Vector4f>(m_sigma_s_weight.array(), bw.idx, active);
@@ -577,7 +588,7 @@ private:
     //  Post-processing
     // =========================================================================
 
-    /// Locate a cosine in the 4 corner's PDF sub-sections, blend, and
+    /// Locate a cosine in the 4 corners' PDF sub-sections, blend, and
     /// evaluate the PDF given the associated blend weights.
     std::pair<Spectrum, Float>
     eval_pdf_flat(const PhaseFunctionContext &ctx,
@@ -675,10 +686,10 @@ public:
     }
 
     void parameters_changed(const std::vector<std::string> &keys = {}) override {
-        bool volume_changed  = keys.empty() || string::contains(keys, "r_eff_volume") ||
-                                string::contains(keys, "v_eff_volume");
-        bool grid_resized    = keys.empty() || string::contains(keys, "r_eff_grid") ||
-                                string::contains(keys, "v_eff_grid");
+        bool volume_changed  = keys.empty() || string::contains(keys, "var1_vol") ||
+                                string::contains(keys, "var2_vol");
+        bool grid_resized    = keys.empty() || string::contains(keys, "var1_grid") ||
+                                string::contains(keys, "var2_grid");
         bool nodes_changed   = keys.empty() || string::contains(keys, "nodes");
         bool mueller_changed = keys.empty() || string::contains(keys, "phase_mueller");
         bool start_changed   = keys.empty() || string::contains(keys, "grid_start");
@@ -693,22 +704,22 @@ public:
     }
 
     void traverse(TraversalCallback *cb) override {
-        cb->put("r_eff_volume",    m_r_eff_volume.get(), ParamFlags::Differentiable);
-        cb->put("v_eff_volume",    m_v_eff_volume.get(), ParamFlags::Differentiable);
-        cb->put("r_eff_grid",      m_r_eff_grid,         ParamFlags::NonDifferentiable);
-        cb->put("v_eff_grid",      m_v_eff_grid,         ParamFlags::NonDifferentiable);
-        cb->put("nodes",           m_nodes,              ParamFlags::NonDifferentiable);
-        cb->put("phase_mueller",   m_mueller,            ParamFlags::Differentiable | ParamFlags::Discontinuous);
-        cb->put("grid_start",      m_grid_start,         ParamFlags::NonDifferentiable);
-        cb->put("sigma_s_weight",  m_sigma_s_weight,     ParamFlags::Differentiable);
+        cb->put("var1_vol",       m_var1_vol.get(), ParamFlags::Differentiable);
+        cb->put("var2_vol",       m_var2_vol.get(), ParamFlags::Differentiable);
+        cb->put("var1_grid",      m_var1_grid,      ParamFlags::NonDifferentiable);
+        cb->put("var2_grid",      m_var2_grid,      ParamFlags::NonDifferentiable);
+        cb->put("nodes",          m_nodes,          ParamFlags::NonDifferentiable);
+        cb->put("phase_mueller",  m_mueller,        ParamFlags::Differentiable | ParamFlags::Discontinuous);
+        cb->put("grid_start",     m_grid_start,     ParamFlags::NonDifferentiable);
+        cb->put("sigma_s_weight", m_sigma_s_weight, ParamFlags::Differentiable);
     }
 
     std::string to_string() const override {
         std::ostringstream oss;
         oss << "ParticlePhaseFunction[" << std::endl
-            << "  n_r = " << m_n_r << "," << std::endl
-            << "  n_v = " << m_n_v << "," << std::endl
-            << "  total_pts = " << dr::slice(m_grid_start.array(), m_n_r * m_n_v) << std::endl
+            << "  n_v1 = " << m_nv1 << "," << std::endl
+            << "  n_v2 = " << m_nv2 << "," << std::endl
+            << "  total_pts = " << dr::slice(m_grid_start.array(), m_nv1 * m_nv2) << std::endl
             << "]";
         return oss.str();
     }
@@ -716,7 +727,7 @@ public:
     FloatStorage get_envelope_nodes() const override {
         const UInt32Storage &grid_start = m_grid_start.array();
         const FloatStorage  &nodes      = m_nodes.array();
-        size_t n = (size_t) dr::slice(grid_start, m_n_r * m_n_v);
+        size_t n = (size_t) dr::slice(grid_start, m_nv1 * m_nv2);
         std::vector<ScalarFloat> tmp(n);
         for (size_t i = 0; i < n; ++i)
             tmp[i] = dr::slice(nodes, i);
@@ -736,9 +747,9 @@ public:
         size_t n = dr::width(nodes);
         std::vector<ScalarFloat> tmp_values(n, ScalarFloat(0));
 
-        for (size_t ir = 0; ir < m_n_r; ++ir) {
-            for (size_t iv = 0; iv < m_n_v; ++iv) {
-                size_t entry = ir * m_n_v + iv;
+        for (size_t iv1 = 0; iv1 < m_nv1; ++iv1) {
+            for (size_t iv2 = 0; iv2 < m_nv2; ++iv2) {
+                size_t entry = iv1 * m_nv2 + iv2;
                 auto [start, len] = entry_range_host(entry);
                 ScalarFloat norm = dr::slice(m_norm,      entry);
 
@@ -771,11 +782,11 @@ public:
     MI_DECLARE_CLASS(ParticlePhaseFunction)
 
 private:
-    ref<Volume> m_r_eff_volume;
-    ref<Volume> m_v_eff_volume;
+    ref<Volume> m_var1_vol;
+    ref<Volume> m_var2_vol;
 
-    dr::Tensor<FloatStorage>  m_r_eff_grid;
-    dr::Tensor<FloatStorage>  m_v_eff_grid;
+    dr::Tensor<FloatStorage>  m_var1_grid;
+    dr::Tensor<FloatStorage>  m_var2_grid;
     dr::Tensor<FloatStorage>  m_nodes;
     dr::Tensor<FloatStorage>  m_mueller;
     dr::Tensor<UInt32Storage> m_grid_start;
@@ -784,8 +795,8 @@ private:
     FloatStorage  m_norm;
     dr::Tensor<FloatStorage>  m_sigma_s_weight;
 
-    size_t m_n_r = 0;
-    size_t m_n_v = 0;
+    size_t m_nv1 = 0;
+    size_t m_nv2 = 0;
 };
 
 MI_EXPORT_PLUGIN(ParticlePhaseFunction)

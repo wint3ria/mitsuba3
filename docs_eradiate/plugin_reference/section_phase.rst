@@ -14,6 +14,6 @@ radiative transfer:
   matrix form) for polarized light transport through anisotropic media.
 - ``multiphase`` — linearly combines multiple phase functions, enabling
   composite media (*e.g.* a mixture of molecular and aerosol scattering).
-- ``particlephase`` — polarized phase function tabulated on a grid of
-  effective radius and effective variance, read from two spatial fields at
-  the interaction point.
+- ``particlephase`` — polarized phase function tabulated on a grid of one or
+  two particle properties (*e.g.* effective radius and effective variance),
+  blended at the interaction point from spatial fields of those properties.

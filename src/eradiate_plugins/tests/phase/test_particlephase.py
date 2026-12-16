@@ -171,10 +171,10 @@ def make_phase(
     phase = mi.load_dict(
         {
             "type": "particlephase",
-            "r_eff_volume": r_eff_volume,
-            "v_eff_volume": v_eff_volume,
-            "r_eff_grid": r_eff_grid,
-            "v_eff_grid": v_eff_grid,
+            "var1_vol": r_eff_volume,
+            "var2_vol": v_eff_volume,
+            "var1_grid": r_eff_grid,
+            "var2_grid": v_eff_grid,
             "nodes": nodes,
             "phase_mueller": phase_mueller,
             "grid_start": grid_start,
@@ -1001,10 +1001,10 @@ def test_chi2(variants_vec_backends_once_rgb, np_rng):
 
     phase_dict = {
         "type": "particlephase",
-        "r_eff_volume": r_eff_volume,
-        "v_eff_volume": v_eff_volume,
-        "r_eff_grid": r_eff_grid,
-        "v_eff_grid": v_eff_grid,
+        "var1_vol": r_eff_volume,
+        "var2_vol": v_eff_volume,
+        "var1_grid": r_eff_grid,
+        "var2_grid": v_eff_grid,
         "nodes": nodes,
         "phase_mueller": phase_mueller,
         "grid_start": grid_start,

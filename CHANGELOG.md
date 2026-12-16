@@ -84,6 +84,12 @@ strive to document breaking API changes in the release notes below.
   `transmittance_eval_analytical`. `piecewise_volpath` was entirely removed and
   superseded by `eovolpath`
   (PR [58](https://github.com/eradiate/mitsuba3/pull/58)).
+- **Particle phase**: ⚠️ `particlephase` is no longer tied to effective radius
+  and variance and blends over any two particle properties. Parameters
+  `r_eff_volume`/`v_eff_volume` and `r_eff_grid`/`v_eff_grid` are renamed
+  `var1_vol`/`var2_vol` and `var1_grid`/`var2_grid`. Scene dictionaries and
+  parameter map keys must be updated
+  (PR [XX](https://github.com/eradiate/mitsuba3/pull/XX)).
 
 ---
 
